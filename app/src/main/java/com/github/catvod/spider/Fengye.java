@@ -3,15 +3,14 @@ package com.github.catvod.spider;
 import android.content.Context;
 import android.text.TextUtils;
 
-import com.github.catvod.Runtime;
+import com.github.catvod.bean.Result;
 import com.github.catvod.bean.Vod;
 import com.github.catvod.crawler.Spider;
+import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.AZ4;
-import com.github.catvod.utils.Response;
+import com.github.catvod.utils.Notify;
 import com.github.catvod.utils.WebViewUtil;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -25,6 +24,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -48,41 +49,34 @@ public class Fengye extends Spider {
 
     @Override
     public String homeContent(boolean filter) {
-        return Response.create().classes(List.of()).string();
+        return Result.get().classes(List.of()).string();
     }
 
     @Override
     public String homeVideoContent() {
         List<Vod> list = new ArrayList<>();
-        list.add(Vod.create().id("search").name("仅支持搜索").pic("").remarks("").tag("folder"));
+        list.add(new Vod("search", "仅支持搜索", "", "", true));
         for (String domain : domains) {
-            list.add(Vod.create().id("config").name(domain).pic("").remarks("").action("config|" + domain));
+            list.add(new Vod("config", domain, "", "", "config|" + domain));
         }
-        return Response.create().vods(list).string();
+        return Result.string(list);
     }
 
     @Override
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) throws Exception {
         if ("1".equals(pg)) {
-            keyword.set(null);
-            JSONObject options = new JSONObject()
-                    .put("title", "搜索")
-                    .put("inputs", new JSONArray().put(new JSONObject().put("name", "keyword").put("label", "关键词")));
-            JSONObject result = dialog(options);
-            if (result != null) {
-                keyword.set(result.getJSONObject("values").optString("keyword"));
-            }
+            keyword.set(input("搜索"));
         }
 
         String text = keyword.get();
         if (!TextUtils.isEmpty(text)) {
             return searchContent(text, false, pg);
         }
-        return Response.create().vods(List.of()).msg("search").string();
+        return Result.get().vod(List.of()).msg("search").string();
     }
 
     @Override
-    public String action(String action){
+    public String action(String action) {
         String[] parts = action.split("\\|", 2);
         String key = action, value = action;
         if (parts.length > 1) {
@@ -93,7 +87,7 @@ public class Fengye extends Spider {
         if ("config".equals(key)) {
             siteUrl = value;
             changeApi();
-            return Response.notify("设置新域名:" + siteUrl);
+            return Result.notify("设置新域名:" + siteUrl);
         }
 
         return "{}";
@@ -138,7 +132,7 @@ public class Fengye extends Spider {
                 String vodPic = div.select("div.module-item-pic img").attr("data-src");
                 String vodRemarks = div.select("div.module-card-item-class").text().trim();
                 String content = div.select("div.module-info-item-content").text().trim();
-                list.add(Vod.create().id(vodId).name(vodName + "[" + tags + "]").pic(vodPic).remarks(vodRemarks + " " + content));
+                list.add(new Vod(vodId, vodName + "[" + tags + "]", vodPic, vodRemarks + " " + content));
             }
         } else {
             divs = doc.select("div.public-list-box");
@@ -148,19 +142,19 @@ public class Fengye extends Spider {
                 String tags = div.select("span.public-list-prb").text().trim();
                 String vodPic = div.select("div.public-list-div img").attr("data-src");
                 String vodRemarks = div.select("div.public-list-button div.public-list-subtitle").text().trim();
-                list.add(Vod.create().id(vodId).name(vodName + "[" + tags + "]").pic(vodPic).remarks(vodRemarks));
+                list.add(new Vod(vodId, vodName + "[" + tags + "]", vodPic, vodRemarks));
             }
         }
         int page = pg == null || pg.isEmpty() ? 1 : Math.max(1, Integer.parseInt(pg));
-        if (list.isEmpty()) return Response.create().vods(list).page().string();
-        return Response.create().vods(list).put("page", page).put("pagecount", pageCount).put("limit", list.size()).string();
+        if (list.isEmpty()) return Result.get().vod(list).page().string();
+        return Result.get().vod(list).page(page, pageCount, list.size(), list.size()).string();
     }
 
     @Override
     public String detailContent(List<String> ids) {
         String id = ids.get(0);
-        if (!id.startsWith("/detail")) return Response.create().vods(List.of()).msg("只能播放搜索内容").string();
-        Document doc = Jsoup.parse(net.get(AZ4.joinUrl(siteUrl, ids.get(0)), header));
+        if (!id.startsWith("/detail")) return Result.error("只能播放搜索内容");
+        Document doc = Jsoup.parse(OkHttp.string(AZ4.joinUrl(siteUrl, ids.get(0)), header));
         String vodName = doc.select("div.module-info-main h1").text().trim();
         String vodYear = doc.select("div.module-info-main div.module-info-tag-link:eq(0)").text();
         String vodContent = doc.select("div.module-info-content div.module-info-introduction-content p").text().trim();
@@ -190,33 +184,48 @@ public class Fengye extends Spider {
             vodPlayUrl.add(TextUtils.join("#", urls));
         }
 
-        Vod vod = Vod.create()
-                .id(id)
-                .name(vodName)
-                .year(vodYear)
-                .content(vodContent)
-                .director(vodDirector)
-                .actor(vodActor)
-                .tag(vodTag)
-                .playFrom(TextUtils.join("$$$", vodPlayFrom))
-                .playUrl(TextUtils.join("$$$", vodPlayUrl));
-        return Response.create().vods(List.of(vod)).string();
+        Vod vod = new Vod();
+        vod.setVodId(id);
+        vod.setVodName(vodName);
+        vod.setVodYear(vodYear);
+        vod.setVodContent(vodContent);
+        vod.setVodDirector(vodDirector);
+        vod.setVodActor(vodActor);
+        vod.setVodTag(vodTag);
+        vod.setVodPlayFrom(TextUtils.join("$$$", vodPlayFrom));
+        vod.setVodPlayUrl(TextUtils.join("$$$", vodPlayUrl));
+        return Result.string(vod);
     }
 
     //    @Override
     public String playerContent(String flag, String id, List<String> vipFlags) {
-        String html = net.get(AZ4.joinUrl(siteUrl, id), header);
+        String html = OkHttp.string(AZ4.joinUrl(siteUrl, id), header);
         String url = id;
         Matcher matcher = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+?\\.m3u8)\"").matcher(html);
         if (matcher.find()) {
             url = matcher.group(1).replace("\\/", "/");
         }
-        return Response.create().url(url).string();
+        return Result.get().url(url).string();
+    }
+
+    private String input(String title) {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<String> text = new AtomicReference<>();
+        Init.post(() -> AZ4.showInput(title, value -> {
+            text.set(value);
+            latch.countDown();
+        }));
+        try {
+            latch.await(1, TimeUnit.MINUTES);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return text.get();
     }
 
     private void updateSiteUrl() {
         try {
-            String html = net.get("https://vip1949.com");
+            String html = OkHttp.string("https://vip1949.com");
             Element script = Jsoup.parse(html).selectFirst("script");
             String js = script.html();
             if (js.contains("const domains")) {
@@ -229,12 +238,12 @@ public class Fengye extends Spider {
                 }
             }
         } catch (Exception e) {
-            Runtime.toast(e.toString());
+            Notify.show(e.toString());
         }
     }
 
     private String getPage(String url, String page) {
-        String html = net.get(url, header);
+        String html = OkHttp.string(url, header);
         html = AZ4.unescapeJsString(html);
         if (!"1".equals(page)) {
             return html;
@@ -246,6 +255,6 @@ public class Fengye extends Spider {
         }
 
         header.putAll(WebViewUtil.waitForVerification(url, new String[]{"PHPSESSID", "mac_verify"}));
-        return net.get(url, header);
+        return OkHttp.string(url, header);
     }
 }

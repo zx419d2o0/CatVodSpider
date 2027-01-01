@@ -7,7 +7,7 @@ import android.text.TextUtils;
 import android.widget.EditText;
 
 import com.github.catvod.crawler.SpiderDebug;
-import com.github.catvod.net.Net;
+import com.github.catvod.net.OkHttp;
 
 import org.json.JSONTokener;
 import java.util.regex.Matcher;
@@ -35,25 +35,25 @@ public class AZ4 {
 
         CountDownLatch latch = new CountDownLatch(1);
 
-        try (Net net = new Net()) {
-            for (String url : urls) {
-                POOL.execute(() -> {
-                    if (done.get()) return;
+        for (String url : urls) {
+            POOL.execute(() -> {
+                if (done.get()) return;
 
-                    try {
-                        String html = net.get(url);
+                try {
+                    String html = OkHttp.string(url);
 
-                        // 只要能正常返回（不为空）就算成功
-                        if (!TextUtils.isEmpty(html) && done.compareAndSet(false, true)) {
-                            result.set(url);
-                            latch.countDown();
-                        }
-
-                    } catch (Exception ignored) {
+                    // 只要能正常返回（不为空）就算成功
+                    if (!TextUtils.isEmpty(html) && done.compareAndSet(false, true)) {
+                        result.set(url);
+                        latch.countDown();
                     }
-                });
-            }
 
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        try {
             latch.await(2, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Exception ignored) {}
 

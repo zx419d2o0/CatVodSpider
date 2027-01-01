@@ -10,8 +10,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.github.catvod.Runtime;
-import com.github.catvod.net.Net;
+import com.github.catvod.net.OkHttp;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -55,7 +54,7 @@ public class Sub extends PlayerFunc {
 
     @Override
     public boolean onLongClick(View view) {
-        Runtime.toast("功能未实现");
+        Notify.show("功能未实现");
         return true;
     }
 
@@ -148,7 +147,7 @@ public class Sub extends PlayerFunc {
         String keyword = input.getText().toString().trim();
 
         if (keyword.isEmpty()) {
-            Runtime.toast("请输入关键词");
+            Notify.show("请输入关键词");
             return;
         }
 
@@ -163,7 +162,7 @@ public class Sub extends PlayerFunc {
                 );
             } catch (Exception e) {
                 activity.runOnUiThread(() ->
-                        Runtime.toast("请求失败:" + e.getMessage())
+                        Notify.show("请求失败:" + e.getMessage())
                 );
             }
         }).start();
@@ -174,10 +173,7 @@ public class Sub extends PlayerFunc {
      */
     private static JSONArray searchThunderSubtitle(String keyword) throws Exception {
         String api = "http://api-shoulei-ssl.xunlei.com/oracle/subtitle?name=" + keyword;
-        String content;
-        try (Net net = new Net()) {
-            content = net.get(api);
-        }
+        String content = OkHttp.string(api);
 
         JSONObject json = new JSONObject(content);
         JSONArray data = json.optJSONArray("data");
@@ -196,10 +192,7 @@ public class Sub extends PlayerFunc {
         Map<String, String> headers = new HashMap<>();
         headers.put("Authorization", "Bearer " + shooter_api_key);
 
-        String content;
-        try (Net net = new Net()) {
-            content = net.get(api, headers);
-        }
+        String content = OkHttp.string(api, headers);
 
         JSONObject json = new JSONObject(content);
         JSONObject sub = json.optJSONObject("sub");
@@ -252,10 +245,7 @@ public class Sub extends PlayerFunc {
         Map<String, String> headers = new HashMap<>();
         headers.put("Authorization", "Bearer " + shooter_api_key);
 
-        String content;
-        try (Net net = new Net()) {
-            content = net.get(api, headers);
-        }
+        String content = OkHttp.string(api, headers);
 
         JSONObject json = new JSONObject(content);
         JSONObject sub = json.optJSONObject("sub");
@@ -304,7 +294,7 @@ public class Sub extends PlayerFunc {
         resultContainer.removeAllViews();
 
         if (data == null || data.length() == 0) {
-            Runtime.toast("没有数据");
+            Notify.show("没有数据");
             return;
         }
 
@@ -409,10 +399,8 @@ public class Sub extends PlayerFunc {
                     "http://127.0.0.1:" + AZ4.getPort()
                             + "/action?do=refresh&type=subtitle&path="
                             + android.net.Uri.encode(value);
-            Runtime.toast(value);
-            try (Net net = new Net()) {
-                net.get(pushUrl);
-            }
+            Notify.show(value);
+            OkHttp.string(pushUrl);
             return;
         }
 
@@ -435,13 +423,11 @@ public class Sub extends PlayerFunc {
                             "http://127.0.0.1:" + AZ4.getPort()
                                     + "/action?do=refresh&type=subtitle&path="
                                     + Uri.encode(url);
-                    Runtime.toast(String.format("%d", urls.length()));
-                    try (Net net = new Net()) {
-                        net.get(pushUrl);
-                    }
+                    Notify.show(String.format("%d", urls.length()));
+                    OkHttp.string(pushUrl);
                 }
             } catch (Exception e) {
-                Runtime.toast("获取字幕失败:" + e.getMessage());
+                Notify.show("获取字幕失败:" + e.getMessage());
             }
         }).start();
     }

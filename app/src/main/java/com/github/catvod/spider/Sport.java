@@ -5,15 +5,15 @@ import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Base64;
 
-import com.github.catvod.Runtime;
 import com.github.catvod.bean.Class;
 import com.github.catvod.bean.Filter;
-import com.github.catvod.bean.Value;
+import com.github.catvod.bean.Result;
 import com.github.catvod.bean.Vod;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderDebug;
+import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.AZ4;
-import com.github.catvod.utils.Response;
+import com.github.catvod.utils.Notify;
 import com.github.catvod.utils.Util;
 import com.github.catvod.utils.WebViewUtil;
 import com.google.gson.Gson;
@@ -82,14 +82,14 @@ public class Sport extends Spider {
         List<String> typeIds = Arrays.asList("1", "football", "21", "schedule");
         List<String> typeNames = Arrays.asList("NBA", "足球", "其他直播", "比赛赛程");
         for (int i = 0; i < typeIds.size(); i++)
-            classes.add(Class.create().id(typeIds.get(i)).name(typeNames.get(i)));
-        Map<String, List<Filter>> filterConfig = getFilters();
-        return Response.create().classes(classes).filters(filter ? filterConfig : null).string();
+            classes.add(new Class(typeIds.get(i), typeNames.get(i)));
+        LinkedHashMap<String, List<Filter>> filterConfig = getFilters();
+        return Result.get().classes(classes).filters(filter ? filterConfig : null).string();
     }
 
     @Override
     public String homeVideoContent() {
-        return Response.create().vods(getList("")).string();
+        return Result.get().vod(getList("")).string();
     }
 
     @Override
@@ -157,8 +157,7 @@ public class Sport extends Spider {
                 if (dayObj == null) continue;
                 String dateText = dayObj.optString("dateText");
                 if (!TextUtils.isEmpty(dateText)) {
-                    list.add(Vod.create().id(siteUrl).name(dateText)
-                            .pic("https://pic.imgdb.cn/item/657673d6c458853aeff94ab9.jpg"));
+                    list.add(new Vod(siteUrl, dateText, "https://pic.imgdb.cn/item/657673d6c458853aeff94ab9.jpg"));
                 }
                 JSONArray arr = dayObj.optJSONArray("list");
                 if (arr == null) continue;
@@ -169,7 +168,7 @@ public class Sport extends Spider {
                 JSONObject dayObj = entry.getValue();
                 String dateText = dayObj.optString("dateText");
                 if (!TextUtils.isEmpty(dateText)) {
-                    list.add(Vod.create().id(siteUrl).name(dateText).pic("https://pic.imgdb.cn/item/657673d6c458853aeff94ab9.jpg"));
+                    list.add(new Vod(siteUrl, dateText, "https://pic.imgdb.cn/item/657673d6c458853aeff94ab9.jpg"));
                 }
 
                 JSONArray arr = dayObj.optJSONArray("list");
@@ -183,23 +182,24 @@ public class Sport extends Spider {
             list = getList(urlPath);
         }
         if (paged) {
-            return Response.create().vods(list).put("page", page).put("pagecount", pageCount).put("limit", list.size()).string();
+            return Result.get().vod(list).page(page, pageCount, list.size(), list.size()).string();
         }
-        return Response.create().vods(list).page().string();
+        return Result.get().vod(list).page().string();
     }
 
     @Override
     public String detailContent(List<String> ids) throws JSONException {
-        if (ids.get(0).equals(siteUrl)) return Response.create().vods(List.of()).msg("比赛尚未开始").string();
+        if (ids.get(0).equals(siteUrl)) return Result.error("比赛尚未开始");
         String base = ids.get(0);
-        if (base.startsWith(bdUrl)){
+        if (base.startsWith(bdUrl)) {
             WebViewUtil.openHtml(base, null, true);
-            Vod vod = Vod.create().id(base);
-            return Response.create().vods(List.of(vod)).string();
+            Vod vod = new Vod();
+            vod.setVodId(base);
+            return Result.string(vod);
         }
         int index = base.lastIndexOf("/");
         String url = base.substring(0, index + 1) + "source";
-        String content = net.get(url, getHeader());
+        String content = OkHttp.string(url, getHeader());
         String result = new JSONObject(content).optString("data");
         result = result.substring(6);
         result = result.substring(0, result.length() - 2);
@@ -212,22 +212,22 @@ public class Sport extends Spider {
             String href = linkObject.optString("url").replace("#", "***");
             vodItems.add(text + "$" + href);
         }
-        Vod vod = Vod.create()
-                .id(ids.get(0))
-                .playFrom("Qile")
-                .playUrl(TextUtils.join("#", vodItems));
-        return Response.create().vods(List.of(vod)).string();
+        Vod vod = new Vod();
+        vod.setVodId(ids.get(0));
+        vod.setVodPlayFrom("Qile");
+        vod.setVodPlayUrl(TextUtils.join("#", vodItems));
+        return Result.string(vod);
     }
 
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) {
-        return Response.create().url(id.replace("***", "#")).parse().header(getHeader()).string();
+        return Result.get().url(id.replace("***", "#")).parse().header(getHeader()).string();
     }
 
     private void updateSiteUrl() {
         try {
 
-            String html = net.get("http://www.88kq.org", getHeader());
+            String html = OkHttp.string("http://www.88kq.org", getHeader());
             Elements aTags = Jsoup.parse(html).select("div.site a[href]");
 
             List<String> urls = new ArrayList<>();
@@ -246,7 +246,7 @@ public class Sport extends Spider {
             if (!TextUtils.isEmpty(fastest)) {
                 siteUrl = fastest;
             } else {
-                Runtime.toast("site-url not found." + urls.size());
+                Notify.show("site-url not found." + urls.size());
             }
 
         } catch (Exception e) {
@@ -255,7 +255,7 @@ public class Sport extends Spider {
     }
 
     private List<Vod> getList(String urlPath) {
-        Elements lis = Jsoup.parse(net.get(siteUrl + urlPath, getHeader())).select(".list-group-item");
+        Elements lis = Jsoup.parse(OkHttp.string(siteUrl + urlPath, getHeader())).select(".list-group-item");
 
         List<Vod> list = new ArrayList<>();
 
@@ -275,25 +275,25 @@ public class Sport extends Spider {
 
             String remark = li.select(".btn.btn-primary").text();
 
-            list.add(Vod.create().id(vid).name(name).pic(pic).remarks(remark));
+            list.add(new Vod(vid, name, pic, remark));
         }
 
         return list;
     }
 
-    private Map<String, List<Filter>> getFilters() {
+    private LinkedHashMap<String, List<Filter>> getFilters() {
         try {
 
             fbFilters.clear();
 
-            Elements lis = Jsoup.parse(net.get(siteUrl, getHeader())).select("ul.category-nav li.nav-header.category-nav-header");
+            Elements lis = Jsoup.parse(OkHttp.string(siteUrl, getHeader())).select("ul.category-nav li.nav-header.category-nav-header");
 
             if (lis.size() < 3) return new LinkedHashMap<>();
 
             Element start = lis.get(1);
             Element end = lis.get(2);
 
-            List<Value> values = new ArrayList<>();
+            List<Filter.Value> values = new ArrayList<>();
 
             for (Element el = start.nextElementSibling(); el != null && !el.equals(end); el = el.nextElementSibling()) {
 
@@ -310,7 +310,7 @@ public class Sport extends Spider {
                         v = href.split("/")[2];
                     }
 
-                    values.add(Value.create().n(name).v(v));
+                    values.add(new Filter.Value(name, v));
 
                     // store for fast filtering
                     if (!TextUtils.isEmpty(name)) {
@@ -319,11 +319,11 @@ public class Sport extends Spider {
                 }
             }
 
-            Map<String, List<Filter>> root = new LinkedHashMap<>();
-            root.put("football", List.of(Filter.create().key("cateId").name("比赛").value(values)));
+            LinkedHashMap<String, List<Filter>> root = new LinkedHashMap<>();
+            root.put("football", List.of(new Filter("cateId", "比赛", values)));
 
 
-            List<Value> scheduleValues = new ArrayList<>();
+            List<Filter.Value> scheduleValues = new ArrayList<>();
             Set<String> scheduleKeys = new HashSet<>();
 
             for (JSONObject dayObj : bdSchedules.values()) {
@@ -344,17 +344,17 @@ public class Sport extends Spider {
 
                     if (!TextUtils.isEmpty(game) && !scheduleKeys.contains(game)) {
                         scheduleKeys.add(game);
-                        scheduleValues.add(Value.create().n(game).v(game));
+                        scheduleValues.add(new Filter.Value(game, game));
                     }
 
                     if (!TextUtils.isEmpty(matchType) && !scheduleKeys.contains(matchType)) {
                         scheduleKeys.add(matchType);
-                        scheduleValues.add(Value.create().n(matchType).v(matchType));
+                        scheduleValues.add(new Filter.Value(matchType, matchType));
                     }
                 }
             }
 
-            root.put("schedule", List.of(Filter.create().key("cateId").name("比赛").value(scheduleValues)));
+            root.put("schedule", List.of(new Filter("cateId", "比赛", scheduleValues)));
 
             return root;
 
@@ -382,7 +382,7 @@ public class Sport extends Spider {
             try {
                 String url = "https://tiyu.baidu.com/al/api/home/schedule" + "?type=all&date=" + date;
 
-                String res = net.get(url, getHeader());
+                String res = OkHttp.string(url, getHeader());
                 JSONObject data = new JSONObject(res).optJSONObject("data");
 
                 synchronized (bdSchedules) {
@@ -403,7 +403,7 @@ public class Sport extends Spider {
         JSONArray result = new JSONArray();
         try {
             String url = String.format("https://tiyu.baidu.com/al/api/match/schedules?match=%s&date=%s&direction=after", match, date);
-            String res = net.get(url, getHeader());
+            String res = OkHttp.string(url, getHeader());
             result = new JSONObject(res).optJSONArray("data");
         } catch (Exception ignored) {
         } finally {
@@ -451,7 +451,7 @@ public class Sport extends Spider {
 
             String pic = left != null ? left.optString("logo") : "";
 
-            list.add(Vod.create().id(newUri.toString()).name(name).pic(pic).remarks(desc));
+            list.add(new Vod(newUri.toString(), name, pic, desc));
         }
 
         return list;
